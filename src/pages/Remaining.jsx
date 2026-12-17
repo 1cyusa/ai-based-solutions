@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Search, Download, Bot, MessageCircle, Instagram, Globe2, Workflow, Headphones, CheckCircle2, ArrowUpRight, Send, Trash2, MoreHorizontal, X } from 'lucide-react';
+import { Plus, Search, Download, MessageCircle, Instagram, Globe2, Headphones, CheckCircle2, ArrowUpRight, Send, Trash2, MoreHorizontal, X } from 'lucide-react';
 import { supabase } from '../lib/supabase.js';
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, PageHeading, Table } from '../components/ui.jsx';
 import { loadAppointments, saveAppointment, loadArticles, saveArticle, deleteArticle, loadClients, loadLeads, loadChannelConnections, loadProfile, saveProfile, loadClientSettings, saveClientSetting, loadConversations, updateConversation } from '../lib/database.js';
@@ -78,32 +78,36 @@ export function AppointmentsPage({user}) {
 
 export function TestingLab() {
   const [clients,setClients]=useState([]),[selectedClientId,setSelectedClientId]=useState(''),[articles,setArticles]=useState([]),[inputMessage,setInputMessage]=useState('');
-  const [messages,setMessages]=useState([]),[sending,setSending]=useState(false),[error,setError]=useState('');
+  const [messages,setMessages]=useState([]),[sending,setSending]=useState(false),[error,setError]=useState(''),[articlesLoading,setArticlesLoading]=useState(false);
   useEffect(()=>{loadClients().then(r=>{if(r.error)setError(r.error.message);else setClients(r.data||[]);}).catch(e=>setError(e.message));},[]);
-  useEffect(()=>{if(!selectedClientId){setArticles([]);return;}supabase.from('knowledge_articles').select('*').eq('client_id',selectedClientId).eq('status','published').then(r=>{if(r.error)setError(r.error.message);else setArticles(r.data||[]);});setMessages([]);},[selectedClientId]);
+  useEffect(()=>{
+    let active=true;
+    setMessages([]);setError('');setArticles([]);
+    if(!selectedClientId){setArticlesLoading(false);return()=>{active=false;};}
+    setArticlesLoading(true);
+    supabase.from('knowledge_articles').select('client_id,title,content,category,language,status').eq('client_id',selectedClientId).eq('status','published')
+      .then(r=>{if(!active)return;if(r.error)setError(r.error.message);else setArticles(r.data||[]);})
+      .finally(()=>{if(active)setArticlesLoading(false);});
+    return()=>{active=false;};
+  },[selectedClientId]);
   async function handleSendMessage(event){
     event?.preventDefault();
     if(sending)return;
     const text=String(inputMessage||'').trim();
     if(!text){setError('Enter a message before sending.');return;}
     if(!selectedClientId){setError('Please select a client first.');return;}
+    if(articlesLoading){setError('Published Knowledge Base entries are still loading.');return;}
+    if(!articles.length){setError('This client has no published Knowledge Base entries.');return;}
     setMessages(prev=>[...prev,{id:crypto.randomUUID(),role:'user',content:text}]);
     setInputMessage('');setSending(true);setError('');
     try{
       const sessionResponse=await supabase.auth.getSession();
       if(sessionResponse.error||!sessionResponse.data.session){throw new Error('Your session has expired. Sign in again before testing AI responses.');}
-      const history = messages
-        .slice(-10)
-        .filter(item => item.role === 'user' || item.role === 'assistant')
-        .map(item => ({
-          role: item.role,
-          content: item.content
-        }));
-      const {data,error}=await supabase.functions.invoke('openai-chat',{
-        body:{
-          client_id:selectedClientId,
-          message:text,
-          history
+      const { data, error } = await supabase.functions.invoke('knowledge-answer', {
+        body: {
+          client_id: selectedClientId,
+          message: text,
+          language: 'auto'
         }
       });
       if(error){
@@ -111,16 +115,13 @@ export function TestingLab() {
         if(error.context&&typeof error.context.clone==='function'){
           try{
             const responseBody=await error.context.clone().json();
-            detail=typeof responseBody?.error==='string'?responseBody.error:'';
+            detail=typeof responseBody?.error==='string'&&responseBody.error.trim()?responseBody.error:'';
           }catch{}
         }
-        const messageText=detail||error.message||'The AI request failed.';
-        throw new Error(/failed to send|relay|not found/i.test(messageText)
-          ?'AI engine not connected. Configure and deploy the openai-chat Edge Function.'
-          :messageText);
+        throw new Error(detail||error.message||'The Knowledge Base request failed.');
       }
-      if(!data?.reply)throw new Error('OpenAI returned no generated response.');
-      setMessages(prev=>[...prev,{id:crypto.randomUUID(),role:'assistant',content:data.reply}]);
+      if(typeof data?.reply!=='string'||!data.reply.trim())throw new Error('Knowledge Base response service returned an empty answer.');
+      setMessages(prev=>[...prev,{id:crypto.randomUUID(),role:'assistant',content:data.reply,matched:data.matched===true,matchedQuestion:typeof data.matched_question==='string'?data.matched_question:null}]);
     }catch(e){
       console.error('Testing Lab error:',e);
       setError(e instanceof Error?e.message:String(e||'Unable to contact the AI service.'));
@@ -130,8 +131,8 @@ export function TestingLab() {
   }
   const client=clients.find(c=>c.id===selectedClientId);
   return <><PageHeading title="Testing Lab" desc="Test AI responses using the selected client's published knowledge."/>
-  <div className="testing-layout"><Card><label>Client<select value={selectedClientId} onChange={e=>setSelectedClientId(e.target.value)}><option value="">Select client</option>{clients.map(c=><option value={c.id} key={c.id}>{c.business_name}</option>)}</select></label>{client&&<div className="selected-client"><b>{client.business_name}</b><small>{client.business_type||'Industry not set'} · {[client.city,client.country].filter(Boolean).join(', ')}</small><small>{articles.length} published knowledge articles available</small></div>}<div className="modalactions"><Button secondary onClick={()=>setMessages([])}>Reset conversation</Button></div></Card>
-  <Card cls="test-chat"><div className="chatbody test-history">{messages.length?messages.map(m=><div className={'bubble '+(m.role==='assistant'?'':'outgoing')} key={m.id}>{m.content}</div>):<EmptyState title="No test messages" description="Select a client and send a message."/>}{sending&&<LoadingState text="Sending..."/>}</div>{error&&<ErrorState error={error}/>}<form onSubmit={handleSendMessage} className="reply"><textarea value={inputMessage} onChange={e=>setInputMessage(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();handleSendMessage();}}} placeholder="Type a message..." disabled={sending}/><button type="submit" disabled={sending||!inputMessage.trim()}>{sending?'Sending...':<Send/>}</button></form></Card></div></>;
+  <div className="testing-layout"><Card><label>Client<select value={selectedClientId} onChange={e=>setSelectedClientId(e.target.value)}><option value="">Select client</option>{clients.map(c=><option value={c.id} key={c.id}>{c.business_name}</option>)}</select></label>{client&&<div className="selected-client"><b>{client.business_name}</b><small>{client.business_type||'Industry not set'} · {[client.city,client.country].filter(Boolean).join(', ')}</small><small>{articlesLoading?'Loading published entries...':`${articles.length} published entries available`}</small>{!articlesLoading&&!articles.length&&<div className="notice">This client has no published Knowledge Base entries. Add and publish an entry before testing responses.</div>}</div>}<div className="modalactions"><Button secondary onClick={()=>{setMessages([]);setError('');}}>Reset Conversation</Button></div></Card>
+  <Card cls="test-chat"><div className="chatbody test-history">{messages.length?messages.map(m=><div className={'bubble '+(m.role==='assistant'?'':'outgoing')} key={m.id}>{m.role==='assistant'&&<small>{m.matched?`Published Knowledge Base match: ${m.matchedQuestion||'Answer found'}`:'No Knowledge Base match · Staff assistance needed'}</small>}{m.content}</div>):<EmptyState title="No test messages" description="Select a client and ask a question covered by its published Knowledge Base."/>}{sending&&<LoadingState text="Checking published Knowledge Base..."/>}</div>{error&&<ErrorState error={error}/>}<form onSubmit={handleSendMessage} className="reply"><textarea value={inputMessage} onChange={e=>setInputMessage(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();handleSendMessage(e);}}} placeholder="Ask a question..." disabled={sending||articlesLoading||!articles.length}/><button type="submit" disabled={sending||articlesLoading||!articles.length||!inputMessage.trim()}>{sending?'Checking...':<Send/>}</button></form></Card></div></>;
 }
 
 export function HumanHandover({navigate}) {
@@ -161,16 +162,35 @@ export function HumanHandover({navigate}) {
 
 export function KnowledgeBase({user}) {
   const [rows,setRows]=useState([]),[clients,setClients]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState('');
-  const [search,setSearch]=useState(''),[client,setClient]=useState(''),[modal,setModal]=useState(null),[saving,setSaving]=useState(false);
+  const [search,setSearch]=useState(''),[client,setClient]=useState(''),[modal,setModal]=useState(null),[saving,setSaving]=useState(false),[success,setSuccess]=useState(''),[formKey,setFormKey]=useState(0);
   async function load(){setLoading(true);setError('');const [a,c]=await Promise.all([loadArticles(),loadClients()]);if(a.error||c.error){setError((a.error||c.error).message);setLoading(false);return;}setRows(a.data||[]);setClients(c.data||[]);setLoading(false);}
   useEffect(()=>{load();},[]);
-  async function save(e,publish=false){e.preventDefault();setSaving(true);setError('');const f=new FormData(e.currentTarget);const p=Object.fromEntries(f.entries());if(!p.client_id||!p.title?.trim()||!p.content?.trim()){setError('Client, title and content are required.');setSaving(false);return;}p.language=p.language||'en';if(publish)p.status='published';else if(!modal.status)p.status='draft';if(!modal.id)p.created_by=user?.id;const {error}=await saveArticle(p,modal.id);if(error)setError(error.message);else{setModal(null);await load();}setSaving(false);}
+  async function save(e,addAnother=false){
+    e.preventDefault();setSaving(true);setError('');setSuccess('');
+    const form=e.currentTarget.tagName==='FORM'?e.currentTarget:e.currentTarget.form;
+    const values=Object.fromEntries(new FormData(form).entries());
+    if(!values.client_id||!values.title?.trim()||!values.content?.trim()){setError('Client, question and answer are required.');setSaving(false);return;}
+    const payload={client_id:values.client_id,title:values.title.trim(),content:values.content.trim(),category:values.category||null,language:values.language||'en',status:modal.id?(values.status||modal.status):'published'};
+    if(!modal.id)payload.created_by=user?.id;
+    try{
+      const {error}=await saveArticle(payload,modal.id);
+      if(error)throw error;
+      await load();
+      setSuccess(modal.id?'Knowledge Base entry updated.':'Knowledge Base entry published.');
+      if(addAnother&&!modal.id){
+        setModal({client_id:payload.client_id,category:payload.category||'',language:payload.language});
+        setFormKey(key=>key+1);
+      }else setModal(null);
+    }catch(err){setError(err?.message||'Could not save Knowledge Base entry.');}
+    finally{setSaving(false);}
+  }
   async function remove(r){if(!window.confirm(`Delete "${r.title}"? This cannot be undone.`))return;const {error}=await deleteArticle(r.id);if(error)setError(error.message);else await load();}
   const visible=rows.filter(r=>(!client||r.client_id===client)&&[r.title,r.content,r.category,r.status,r.language].join(' ').toLowerCase().includes(search.toLowerCase()));
-  return <><PageHeading title="Knowledge Base" desc="Create and maintain client AI knowledge." action={<Button onClick={()=>setModal({})} icon={<Plus/>}>Add article</Button>}/>
+  return <><PageHeading title="Knowledge Base" desc="Create and maintain client question-and-answer entries." action={<Button onClick={()=>{setError('');setSuccess('');setModal({});}} icon={<Plus/>}>Add entry</Button>}/>
   <div className="toolbar"><div className="search"><Search/><input placeholder="Search articles..." value={search} onChange={e=>setSearch(e.target.value)}/></div><select className="filter-select" value={client} onChange={e=>setClient(e.target.value)}><option value="">All clients</option>{clients.map(c=><option value={c.id} key={c.id}>{c.business_name}</option>)}</select></div>
-  {loading?<LoadingState/>:error?<ErrorState error={error} onRetry={load}/>:<Card><Table heads={['ARTICLE','CLIENT','CATEGORY','LANGUAGE','STATUS','']} rows={visible.map(r=><tr key={r.id}><td><b>{r.title}</b><small>{r.content?.slice(0,80)}</small></td><td>{clients.find(c=>c.id===r.client_id)?.business_name||'—'}</td><td>{r.category||'—'}</td><td>{r.language||'—'}</td><td><Badge>{r.status}</Badge></td><td><button className="iconbtn" onClick={()=>setModal(r)}><MoreHorizontal/></button><button className="iconbtn danger" onClick={()=>remove(r)}><Trash2/></button></td></tr>)} empty={<EmptyState title="No knowledge articles" description="Add the first article for a client." action={<Button onClick={()=>setModal({})}>Add article</Button>}/>}/></Card>}
-  {modal&&<Modal title={modal.id?'Edit article':'Add article'} onClose={()=>setModal(null)}><form onSubmit={e=>save(e,false)}>{error&&<div className="auth-error">{error}</div>}<label>Client *<select name="client_id" defaultValue={modal.client_id||''} required><option value="">Select client</option>{clients.map(c=><option value={c.id} key={c.id}>{c.business_name}</option>)}</select></label><label>Title *<input name="title" defaultValue={modal.title||''} required/></label><label>Category<input name="category" defaultValue={modal.category||''}/></label><label>Language<select name="language" defaultValue={modal.language||'en'}><option value="en">English</option><option value="rw">Kinyarwanda</option><option value="fr">French</option></select></label><label>Content *<textarea name="content" rows={7} defaultValue={modal.content||''} required/></label><div className="modalactions"><Button secondary onClick={()=>setModal(null)}>Cancel</Button><Button type="submit" disabled={saving}>{saving?'Saving...':'Save'}</Button><Button disabled={saving} onClick={e=>save(e,true)}>Publish</Button></div></form></Modal>}
+  {success&&<div className="auth-message">{success}</div>}
+  {loading?<LoadingState/>:error?<ErrorState error={error} onRetry={load}/>:<Card><Table heads={['QUESTION','APPROVED ANSWER','CATEGORY','LANGUAGE','STATUS','']} rows={visible.map(r=><tr key={r.id}><td>{r.title}</td><td>{r.content}</td><td>{r.category||'—'}</td><td>{({en:'English',rw:'Kinyarwanda',fr:'French'})[r.language]||r.language||'—'}</td><td><Badge>{r.status}</Badge></td><td><button className="iconbtn" onClick={()=>{setError('');setSuccess('');setModal(r);}}><MoreHorizontal/></button><button className="iconbtn danger" onClick={()=>remove(r)}><Trash2/></button></td></tr>)} empty={<EmptyState title="No knowledge articles" description="Add the first question and answer for a client." action={<Button onClick={()=>setModal({})}>Add entry</Button>}/>}/></Card>}
+  {modal&&<Modal title={modal.id?'Edit Knowledge Base entry':'Add Knowledge Base entry'} onClose={()=>setModal(null)}><form key={formKey} onSubmit={e=>save(e,false)}>{error&&<div className="auth-error">{error}</div>}<label>Client *<select name="client_id" defaultValue={modal.client_id||''} required><option value="">Select client</option>{clients.map(c=><option value={c.id} key={c.id}>{c.business_name}</option>)}</select></label><label>Question *<input name="title" placeholder="Enter the customer's question" defaultValue={modal.title||''} required/></label><label>Answer *<textarea name="content" rows={7} placeholder="Enter the approved answer" defaultValue={modal.content||''} required/></label><label>Category<input name="category" placeholder="Optional" defaultValue={modal.category||''}/></label><label>Language<select name="language" defaultValue={modal.language||'en'}><option value="en">English</option><option value="rw">Kinyarwanda</option><option value="fr">French</option></select></label>{modal.id&&<label>Status<select name="status" defaultValue={modal.status||'published'}><option value="published">Published</option><option value="draft">Draft</option><option value="archived">Archived</option></select></label>}<div className="modalactions"><Button secondary onClick={()=>setModal(null)}>Cancel</Button><Button type="submit" disabled={saving}>{saving?'Saving...':'Save Entry'}</Button>{!modal.id&&<Button type="button" disabled={saving} onClick={e=>save(e,true)}>{saving?'Saving...':'Save & Add Another'}</Button>}</div></form></Modal>}
   </>;
 }
 
@@ -179,9 +199,10 @@ export function IntegrationsPage() {
   async function load(){setLoading(true);setError('');const res=await loadChannelConnections();if(res.error)setError(res.error.message);else setConnections(res.data||[]);setLoading(false);}
   useEffect(()=>{load();},[]);
   const status=(key)=>{const rows=connections.filter(c=>String(c.channel||'').toLowerCase().includes(key));return rows.length?rows.map(r=>r.connection_status||'unconfigured').join(', '):'Not configured';};
-  return <><PageHeading title="AI Integrations" desc="Actual integration status from Supabase."/>
+  return <><PageHeading title="AI Integrations" desc="Channel connection status and customer response configuration."/>
+  <Card><h3>Customer response engine</h3><p>Customer answers are matched against each client's published Knowledge Base. Unmatched questions require human assistance; no external language model is used.</p></Card>
   {loading?<LoadingState/>:error?<ErrorState error={error} onRetry={load}/>:<div className="services">
-  {[ [Bot,'OpenAI','openai','OpenAI API access must be configured in a secure Supabase Edge Function secret.'],[MessageCircle,'WhatsApp Business','whatsapp','The existing send-whatsapp-message function is used for WhatsApp replies.'],[Instagram,'Instagram Messaging','instagram','Connection status only; message sending is not implemented.'],[Globe2,'Facebook Messenger','messenger','Connection status only; message sending is not implemented.'] ].map(([Icon,name,key,description])=>{const value=status(key);const connected=name!=='OpenAI'&&/connected|active|verified/.test(value.toLowerCase());return <Card key={name}><span className="serviceicon"><Icon/></span><h3>{name}</h3><p>{description}</p><Badge>{name==='OpenAI'?'Server-side integration required':(connected?'Connected':value)}</Badge></Card>;})}
+  {[ [MessageCircle,'WhatsApp Business','whatsapp','WhatsApp Business channel connection.'],[Instagram,'Instagram Messaging','instagram','Instagram connection status; sending support depends on configured backend.'],[Globe2,'Facebook Messenger','messenger','Messenger connection status; sending support depends on configured backend.'] ].map(([Icon,name,key,description])=>{const value=status(key);const connected=value.toLowerCase().split(',').every(item=>item.trim()==='connected');return <Card key={name}><span className="serviceicon"><Icon/></span><h3>{name}</h3><p>{description}</p><Badge>{connected?'Connected':value}</Badge></Card>;})}
   </div>}</>;
 }
 
