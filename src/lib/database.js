@@ -6,13 +6,23 @@ export async function loadProfile(user) {
   if (result.error) throw result.error;
   return result.data;
 }
-export async function loadClients() { return (await supabase.from('clients').select('*').order('created_at', { ascending: false })).data || []; }
+export async function loadClients() {
+  return supabase
+    .from('clients')
+    .select('*')
+    .order('created_at', { ascending: false });
+}
 export async function saveClient(payload, id) {
   const query = id ? supabase.from('clients').update(payload).eq('id', id).select().single()
     : supabase.from('clients').insert(payload).select().single();
   return query;
 }
-export async function loadLeads() { return (await supabase.from('leads').select('*').order('created_at', { ascending: false })).data || []; }
+export async function loadLeads() {
+  return supabase
+    .from('leads')
+    .select('*')
+    .order('created_at', { ascending: false });
+}
 export async function saveLead(payload, id) {
   return id ? supabase.from('leads').update(payload).eq('id', id).select().single()
     : supabase.from('leads').insert(payload).select().single();
@@ -35,7 +45,7 @@ export async function sendWhatsApp(conversationId, text) {
 export async function updateConversation(id, patch) {
   return supabase.from('conversations').update(patch).eq('id', id).select().single();
 }
-export async function loadAppointments() { return supabase.from('appointments').select('*').order('start_time', { ascending: true }); }
+export async function loadAppointments() { return supabase.from('appointments').select('*').order('starts_at', { ascending: true }); }
 export async function saveAppointment(payload, id) {
   return id ? supabase.from('appointments').update(payload).eq('id', id).select().single()
     : supabase.from('appointments').insert(payload).select().single();
@@ -51,9 +61,19 @@ export async function loadClientSettings(clientId) {
   let q = supabase.from('client_settings').select('*');
   return clientId ? q.eq('client_id', clientId).maybeSingle() : q.limit(1).maybeSingle();
 }
-export async function saveClientSetting(payload, id) {
-  return id ? supabase.from('client_settings').update(payload).eq('id', id).select().single()
-    : supabase.from('client_settings').insert(payload).select().single();
+export async function saveClientSetting(payload, clientId) {
+  if (!clientId) {
+    return {
+      data: null,
+      error: new Error('A client ID is required to update client settings.'),
+    };
+  }
+  return supabase
+    .from('client_settings')
+    .update(payload)
+    .eq('client_id', clientId)
+    .select()
+    .single();
 }
 export async function saveProfile(payload, id) {
   return supabase.from('profiles').update(payload).eq('id', id).select().single();

@@ -33,7 +33,7 @@ const icons = {
 const CLIENT_STATUSES = ['prospect', 'onboarding', 'active', 'paused', 'closed'];
 const LEAD_STATUSES = ['new', 'contacted', 'qualified', 'converted', 'lost'];
 const APPOINTMENT_STATUSES = ['requested', 'confirmed', 'completed', 'cancelled', 'no_show'];
-const ASSISTANCE_TYPES = ['ai_assisted', 'human_requested', 'human_active', 'resolved', 'staff_assisted', 'unassigned'];
+const ASSISTANCE_TYPES = ['ai_assisted', 'staff_assisted', 'unassigned'];
 const LANGUAGE_OPTIONS = ['English', 'Kinyarwanda', 'French'];
 
 export default function App() {
@@ -49,8 +49,13 @@ export default function App() {
     });
   }, []);
 
-  const displayName = profile?.full_name || profile?.name || profile?.display_name ||
-    (user?.email ? user.email.split('@')[0] : 'Workspace');
+  const profileName = [profile?.full_name, profile?.name, profile?.display_name]
+    .find(value => typeof value === 'string' && value.trim());
+  const displayName = profileName || (
+    typeof user?.email === 'string' && user.email.includes('@')
+      ? user.email.split('@')[0]
+      : 'Workspace'
+  );
 
   function navigate(next) {
     setPage(next);
@@ -98,14 +103,14 @@ export default function App() {
         </nav>
         <div className="sidebottom">
           <div className="help"><LifeBuoy /><b>Need support?</b><p>Contact your platform administrator.</p></div>
-          <div className="user"><span>{displayName.slice(0, 1).toUpperCase()}</span><div><b>{displayName}</b><small>{user?.email || 'Authenticated user'}</small></div></div>
+          <div className="user"><span>{String(displayName ?? 'U').trim().slice(0, 1).toUpperCase()}</span><div><b>{displayName}</b><small>{typeof user?.email === 'string' ? user.email : 'Authenticated user'}</small></div></div>
         </div>
       </aside>
       <main>
         <header className="topbar">
           <button className="hamb" onClick={() => setMobile(true)}>☰</button>
           <div className="crumb">Workspace <b>/</b> {page}</div>
-          <div className="topright"><Bell className="bell" /><div className="topavatar">{displayName.slice(0, 2).toUpper()}</div></div>
+          <div className="topright"><Bell className="bell" /><div className="topavatar">{String(displayName || 'U').trim().slice(0, 1).toUpperCase()}</div></div>
         </header>
         <div className="content">{renderPage()}</div>
       </main>
@@ -125,7 +130,7 @@ function Overview({ navigate, user }) {
       const [clientsRes, convRes, apptRes] = await Promise.all([
         supabase.from('clients').select('*').order('created_at', { ascending: false }),
         supabase.from('conversations').select('*').order('updated_at', { ascending: false }),
-        supabase.from('appointments').select('*').order('start_time', { ascending: true }),
+        supabase.from('appointments').select('*').order('starts_at', { ascending: true }),
       ]);
       const errors = [clientsRes.error, convRes.error, apptRes.error].filter(Boolean);
       if (errors.length) throw errors[0];
@@ -133,13 +138,19 @@ function Overview({ navigate, user }) {
       if (user?.id) profile = (await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle()).data;
       const conv = convRes.data || [];
       setState({ loading: false, error: '', clients: clientsRes.data || [], conversations: conv, appointments: apptRes.data || [],
-        handovers: conv.filter(c => ['human_requested', 'human_active', 'staff_assisted', 'unassigned'].includes(c.assistance_type) && c.status !== 'resolved'), profile });
+        handovers: conv.filter(c => ['ai_assisted', 'staff_assisted', 'unassigned'].includes(c.assistance_type) && c.status !== 'resolved'), profile });
     } catch (error) { setState(s => ({ ...s, loading: false, error: error.message })); }
   }
   useEffect(() => { load(); }, []);
   if (state.loading) return <LoadingState text="Loading workspace overview..." />;
   if (state.error) return <ErrorState error={state.error} onRetry={load} />;
-  const name = state.profile?.full_name || state.profile?.name || state.profile?.display_name || user?.email?.split('@')[0] || 'there';
+  const profileName = [state.profile?.full_name, state.profile?.name, state.profile?.display_name]
+    .find(value => typeof value === 'string' && value.trim());
+  const name = profileName || (
+    typeof user?.email === 'string' && user.email.includes('@')
+      ? user.email.split('@')[0]
+      : 'there'
+  );
   const active = state.clients.filter(c => c.status === 'active').length;
   const open = state.conversations.filter(c => c.status !== 'resolved').length;
   return <>
@@ -154,7 +165,7 @@ function Overview({ navigate, user }) {
     </div>
     <div className="twocol">
       <Card><div className="cardhead"><div><h3>Recent clients</h3><p>Latest accounts</p></div><button className="link" onClick={() => navigate('Clients')}>View all <ArrowUpRight /></button></div>
-        {state.clients.length ? state.clients.slice(0,5).map(c => <div className="clientrow" key={c.id}><span className="avatar">{(c.business_name || '?').slice(0,2).toUpper()}</span><div className="grow"><b>{c.business_name}</b><small>{c.business_type || 'Industry not set'} · {[c.city,c.country].filter(Boolean).join(', ')}</small></div><Badge>{c.status}</Badge></div>) : <EmptyState title="No clients" description="Add the first client account." action={<Button onClick={() => navigate('Clients')} icon={<Plus/>}>Add client</Button>} />}
+        {state.clients.length ? state.clients.slice(0,5).map(c => <div className="clientrow" key={c.id}><span className="avatar">{String(c.business_name || 'U').trim().slice(0, 1).toUpperCase()}</span><div className="grow"><b>{c.business_name}</b><small>{c.business_type || 'Industry not set'} · {[c.city,c.country].filter(Boolean).join(', ')}</small></div><Badge>{c.status}</Badge></div>) : <EmptyState title="No clients" description="Add the first client account." action={<Button onClick={() => navigate('Clients')} icon={<Plus/>}>Add client</Button>} />}
       </Card>
       <Card><div className="cardhead"><div><h3>Human handovers</h3><p>Conversations needing attention</p></div></div>
         {state.handovers.length ? state.handovers.slice(0,5).map(c => <button className="attention" key={c.id} onClick={() => navigate('Human Handover')}><span><b>{c.contact_name || c.customer_name || 'Unknown contact'}</b><small>{c.channel || 'Channel not set'}</small></span><ArrowUpRight /></button>) : <EmptyState title="No outstanding handovers" description="There are no conversations waiting for staff." />}
@@ -166,7 +177,7 @@ function Overview({ navigate, user }) {
 function LeadsPage({ user }) {
   const [rows,setRows]=useState([]),[clients,setClients]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const [search,setSearch]=useState(''),[status,setStatus]=useState('All'),[modal,setModal]=useState(null),[saving,setSaving]=useState(false);
-  async function load(){setLoading(true);setError('');try{const [l,c]=await Promise.all([loadLeads(),loadClients()]);setRows(l);setClients(c);}catch(e){setError(e.message);}setLoading(false);}
+  async function load(){setLoading(true);setError('');try{const [leadResponse,clientResponse]=await Promise.all([loadLeads(),loadClients()]);if(leadResponse.error){setError(leadResponse.error.message);setLoading(false);return;}if(clientResponse.error){setError(clientResponse.error.message);setLoading(false);return;}setRows(leadResponse.data||[]);setClients(clientResponse.data||[]);}catch(e){setError(e.message);}setLoading(false);}
   useEffect(()=>{load();},[]);
   async function save(e){e.preventDefault();setSaving(true);setError('');const f=new FormData(e.currentTarget);const payload=Object.fromEntries(f.entries());payload.client_id=payload.client_id||null;if(!payload.name?.trim()&&!payload.full_name?.trim()){setError('Lead name is required.');setSaving(false);return;}if(!modal.id)payload.created_by=user?.id;payload.updated_at=new Date().toISOString();const {error}=await saveLead(payload,modal.id);if(error)setError(error.message);else{setModal(null);await load();}setSaving(false);}
   const visible=rows.filter(r=>[r.name,r.full_name,r.email,r.phone,r.source,r.status].join(' ').toLowerCase().includes(search.toLowerCase())&&(status==='All'||r.status===status));
@@ -183,7 +194,7 @@ function UnifiedInbox({ user }) {
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[search,setSearch]=useState(''),[filter,setFilter]=useState('All'),[reply,setReply]=useState(''),[sending,setSending]=useState(false);
   async function loadConvs(){setLoading(true);setError('');const res=await loadConversations(clientId||null);if(res.error)setError(res.error.message);else setConversations(res.data||[]);setLoading(false);}
   async function loadConvMessages(c){setSelected(c);setMessages([]);const res=await loadMessages(c.id);if(res.error)setError(res.error.message);else setMessages(res.data||[]);}
-  useEffect(()=>{loadClients().then(setClients).catch(e=>setError(e.message));},[]);
+  useEffect(()=>{loadClients().then(r=>{if(r.error)setError(r.error.message);else setClients(r.data||[]);}).catch(e=>setError(e.message));},[]);
   useEffect(()=>{loadConvs();},[clientId]);
   useEffect(()=>{
     if(!supabase)return;
@@ -192,13 +203,13 @@ function UnifiedInbox({ user }) {
   },[clientId,selected?.id]);
   async function send(){if(!selected||!reply.trim())return;setSending(true);setError('');const {error}=await sendWhatsApp(selected.id,reply.trim());if(error)setError(error.message||String(error));else{setReply('');await loadMessages(selected.id).then(r=>{if(!r.error)setMessages(r.data||[]);});}setSending(false);}
   async function action(patch){if(!selected)return;setError('');const {error}=await updateConversation(selected.id,patch);if(error)setError(error.message);else{await loadConvs();await loadConvMessages({...selected,...patch});}}
-  const visible=conversations.filter(c=>[c.contact_name,c.customer_name,c.channel,c.status,c.assistance_type].join(' ').toLowerCase().includes(search.toLowerCase())&&(filter==='All'||(filter==='Needs staff'?['human_requested','human_active','staff_assisted','unassigned'].includes(c.assistance_type):c.status===filter)));
+  const visible=conversations.filter(c=>[c.contact_name,c.customer_name,c.channel,c.status,c.assistance_type].join(' ').toLowerCase().includes(search.toLowerCase())&&(filter==='All'||(filter==='Needs staff'?['staff_assisted','unassigned'].includes(c.assistance_type):c.status===filter)));
   return <>
     <PageHeading title="Unified Inbox" desc="Review real conversations and reply through connected channels."/>
     <div className="toolbar"><select className="filter-select" value={clientId} onChange={e=>setClientId(e.target.value)}><option value="">All clients</option>{clients.map(c=><option value={c.id} key={c.id}>{c.business_name}</option>)}</select><div className="search"><Search/><input placeholder="Search conversations..." value={search} onChange={e=>setSearch(e.target.value)}/></div></div>
     {error&&<ErrorState error={error}/>}
-    <div className="inbox"><div className="inboxlist"><div className="tabs">{['All','Needs staff','resolved'].map(x=><button className={filter===x?'on':''} onClick={()=>setFilter(x)} key={x}>{x}</button>)}</div>{loading?<LoadingState/>:visible.length?visible.map(c=><button className={'conversation '+(selected?.id===c.id?'selected':'')} onClick={()=>loadConvMessages(c)} key={c.id}><span className="avatar">{(c.contact_name||c.customer_name||'?').slice(0,2).toUpper()}</span><span className="grow"><b>{c.contact_name||c.customer_name||'Unknown contact'}</b><small>{c.channel||'Channel not set'} · {c.status||'Status not set'}</small></span></button>):<EmptyState title="No conversations" description={clientId?'No conversations belong to this client.':'No conversations are available.'}/>}</div>
-      <div className="chat">{selected?<><div className="chathead"><b>{selected.contact_name||selected.customer_name||'Unknown contact'}</b><Badge>{selected.status}</Badge></div><div className="chatbody">{messages.length?messages.map(m=><div className={'bubble '+(m.direction==='outbound'||m.sender_type==='staff'?'outgoing':'')} key={m.id}>{m.content||m.body||m.text||''}<small>{m.created_at?new Date(m.created_at).toLocaleString():''}</small></div>):<EmptyState title="No messages" description="This conversation has no message history."/>}</div><div className="reply"><input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==='Enter'&&send()} placeholder={selected.channel==='whatsapp'?'Write a WhatsApp reply...':'WhatsApp replies only in this integration'} disabled={selected.channel&&selected.channel.toLowerCase()!=='whatsapp'}/><button onClick={send} disabled={sending||!reply.trim()}><Send/></button></div><div className="chatactions"><button onClick={()=>action({assistance_type:'human_active',status:'open',assigned_to:user?.id})}><Headphones/> Take over</button><button onClick={()=>action({status:'resolved',assistance_type:'resolved'})}><CheckCircle2/> Resolve</button>{selected.status==='resolved'&&<button onClick={()=>action({status:'open',assistance_type:'ai_assisted'})}>Reopen</button>}</div></>:<div className="chatbody"><EmptyState title="Select a conversation" description="Choose a conversation to view its message history."/></div>}</div>
+    <div className="inbox"><div className="inboxlist"><div className="tabs">{['All','Needs staff','resolved'].map(x=><button className={filter===x?'on':''} onClick={()=>setFilter(x)} key={x}>{x}</button>)}</div>{loading?<LoadingState/>:visible.length?visible.map(c=><button className={'conversation '+(selected?.id===c.id?'selected':'')} onClick={()=>loadConvMessages(c)} key={c.id}><span className="avatar">{String(c.contact_name||c.customer_name||'U').trim().slice(0, 1).toUpperCase()}</span><span className="grow"><b>{c.contact_name||c.customer_name||'Unknown contact'}</b><small>{c.channel||'Channel not set'} · {c.status||'Status not set'}</small></span></button>):<EmptyState title="No conversations" description={clientId?'No conversations belong to this client.':'No conversations are available.'}/>}</div>
+      <div className="chat">{selected?<><div className="chathead"><b>{selected.contact_name||selected.customer_name||'Unknown contact'}</b><Badge>{selected.status}</Badge></div><div className="chatbody">{messages.length?messages.map(m=><div className={'bubble '+(m.direction==='outbound'||m.sender_type==='staff'?'outgoing':'')} key={m.id}>{m.content||m.body||m.text||''}<small>{m.created_at?new Date(m.created_at).toLocaleString():''}</small></div>):<EmptyState title="No messages" description="This conversation has no message history."/>}</div><div className="reply"><input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==='Enter'&&send()} placeholder={selected.channel==='whatsapp'?'Write a WhatsApp reply...':'WhatsApp replies only in this integration'} disabled={selected.channel&&selected.channel.toLowerCase()!=='whatsapp'}/><button onClick={send} disabled={sending||!reply.trim()}><Send/></button></div><div className="chatactions"><button onClick={()=>action({assistance_type:'staff_assisted',status:'open',assigned_to:user?.id})}><Headphones/> Take over</button><button onClick={()=>action({status:'resolved'})}><CheckCircle2/> Resolve</button>{selected.status==='resolved'&&<button onClick={()=>action({status:'open',assistance_type:'ai_assisted'})}>Reopen</button>}</div></>:<div className="chatbody"><EmptyState title="Select a conversation" description="Choose a conversation to view its message history."/></div>}</div>
     </div>
   </>;
 }
@@ -208,7 +219,7 @@ function ClockCount(props) { return <span {...props}>◷</span>; }
 function ClientsPage({ user }) {
   const [rows, setRows] = useState([]), [loading, setLoading] = useState(true), [error, setError] = useState('');
   const [search, setSearch] = useState(''), [modal, setModal] = useState(null), [saving, setSaving] = useState(false);
-  async function load() { setLoading(true); setError(''); try { setRows(await loadClients()); } catch(e) { setError(e.message); } setLoading(false); }
+  async function load() { setLoading(true); setError(''); try { const response = await loadClients(); if (response.error) setError(response.error.message); else setRows(response.data || []); } catch(e) { setError(e.message); } setLoading(false); }
   useEffect(() => { load(); }, []);
   async function save(e) {
     e.preventDefault(); setSaving(true); setError('');

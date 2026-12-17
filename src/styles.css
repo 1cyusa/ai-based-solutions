@@ -273,7 +273,12 @@
 .check-label { display: flex !important; align-items: center; gap: 8px; }
 .check-label input { width: auto !important; display: inline-block !important; margin: 0 !important; }
 .danger { color: #b44d4d; }
+.form-group { display: block; margin: 16px 0; }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.test-chat .reply textarea { border: 0; outline: 0; flex: 1; resize: vertical; min-height: 38px; max-height: 120px; padding: 7px; font-size: 10px; }
+.test-chat .reply button { min-width: 32px; }
 @media(max-width:740px){
   .form-grid,.testing-layout { grid-template-columns: 1fr; }
+  .form-row { grid-template-columns: 1fr; }
   .filter-select { min-width: 120px; }
 }
