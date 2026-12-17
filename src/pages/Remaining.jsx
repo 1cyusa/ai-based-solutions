@@ -8,7 +8,7 @@ function Modal({title,onClose,children}){return <div className="backdrop"><div c
 
 const APPOINTMENT_STATUSES=['requested','confirmed','completed','cancelled','no_show'];
 
-export function AppointmentsPage({user}) {
+export function AppointmentsPage({user,onNotificationCreated}) {
   const initialAppointmentForm={client_id:'',customer_name:'',customer_phone:'',service_id:'',starts_at:'',ends_at:'',notes:''};
   const [rows,setRows]=useState([]),[clients,setClients]=useState([]),[services,setServices]=useState([]);
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[success,setSuccess]=useState(''),[search,setSearch]=useState(''),[status,setStatus]=useState('All');
@@ -39,6 +39,7 @@ export function AppointmentsPage({user}) {
     if(Number.isNaN(startDate.getTime())||Number.isNaN(endDate.getTime())||endDate<=startDate){setError('The appointment end time must be after its start time.');return;}
     setSaving(true);setError('');setSuccess('');
     try{
+      const creatingAppointment=!editingAppointmentId;
       const existing=editingAppointmentId?rows.find(r=>r.id===editingAppointmentId):null;
       const payload={
         client_id:appointmentForm.client_id,
@@ -54,8 +55,32 @@ export function AppointmentsPage({user}) {
       };
       const result=await saveAppointment(payload,editingAppointmentId||null);
       if(result.error)throw result.error;
+      let notificationWarning='';
+      if(creatingAppointment){
+        if(result.data?.id){
+          const {error:notificationError}=await supabase.from('notifications').insert({
+            client_id:result.data.client_id,
+            title:'New booking created',
+            message:`${result.data.customer_name} has a new appointment.`,
+            category:'bookings',
+            target_path:'Appointments',
+            entity_id:String(result.data.id),
+            source_event_id:`appointment-created:${result.data.id}`,
+          });
+          if(notificationError&&notificationError.code!=='23505'){
+            console.error('Appointment saved, but its notification could not be created:',notificationError);
+            notificationWarning=`The appointment was saved, but its notification could not be created: ${notificationError.message}`;
+          }else{
+            await onNotificationCreated?.();
+          }
+        }else{
+          notificationWarning='The appointment was saved, but its notification could not be created because no appointment ID was returned.';
+          console.error(notificationWarning);
+        }
+      }
       await load();
       setAppointmentForm(initialAppointmentForm);setEditingAppointmentId(null);setShowAppointmentForm(false);setSuccess('Appointment saved successfully.');
+      if(notificationWarning)setError(notificationWarning);
     }catch(err){setError(err?.message||'Could not save appointment.');}finally{setSaving(false);}
   }
   const visible=rows.filter(r=>[r.customer_name,r.customer_phone,r.source_channel,r.status,r.notes].join(' ').toLowerCase().includes(search.toLowerCase())&&(status==='All'||r.status===status));

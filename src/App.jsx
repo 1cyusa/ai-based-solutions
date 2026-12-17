@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard, Building2, TrendingUp, MessageCircle, CalendarDays,
   BookOpen, FlaskConical, Headphones, Bot, BarChart3, CreditCard,
@@ -9,6 +9,7 @@ import {
 import { supabase, isSupabaseConfigured } from './lib/supabase.js';
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, PageHeading, Table } from './components/ui.jsx';
 import { AppointmentsPage, KnowledgeBase, TestingLab, HumanHandover, IntegrationsPage, AnalyticsPage, PaymentsPage, SettingsPage } from './pages/Remaining.jsx';
+import NotificationsPage from './pages/Notifications.jsx';
 import {
   loadClients, saveClient, loadLeads, saveLead, loadConversations,
   loadMessages, sendWhatsApp, updateConversation, loadAppointments,
@@ -20,7 +21,7 @@ import {
 const menu = [
   ['WORKSPACE', ['Overview', 'Clients', 'Leads & Sales', 'Unified Inbox', 'Appointments']],
   ['AI OPERATIONS', ['Knowledge Base', 'Testing Lab', 'Human Handover', 'AI Integrations']],
-  ['REPORTING', ['Analytics & Reports', 'Payments']],
+  ['REPORTING', ['Analytics & Reports', 'Payments', 'Notifications']],
   ['CONFIGURATION', ['Settings']],
 ];
 const icons = {
@@ -28,7 +29,7 @@ const icons = {
   'Unified Inbox': MessageCircle, Appointments: CalendarDays,
   'Knowledge Base': BookOpen, 'Testing Lab': FlaskConical,
   'Human Handover': Headphones, 'AI Integrations': Bot,
-  'Analytics & Reports': BarChart3, Payments: CreditCard, Settings,
+  'Analytics & Reports': BarChart3, Payments: CreditCard, Notifications: Bell, Settings,
 };
 const CLIENT_STATUSES = ['prospect', 'onboarding', 'active', 'paused', 'closed'];
 const LEAD_STATUSES = ['new', 'contacted', 'qualified', 'converted', 'lost'];
@@ -41,6 +42,11 @@ export default function App() {
   const [mobile, setMobile] = useState(false);
   const [profile, setProfile] = useState(null);
   const [user, setUser] = useState(null);
+  const [notificationClientId, setNotificationClientId] = useState('');
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadCountError, setUnreadCountError] = useState('');
+  const notificationClientIdRef = useRef('');
+  const notificationCountRequestRef = useRef(0);
 
   useEffect(() => {
     supabase?.auth.getUser().then(({ data }) => setUser(data?.user || null));
@@ -62,8 +68,75 @@ export default function App() {
     setMobile(false);
   }
 
+  function selectNotificationClient(clientId) {
+    notificationCountRequestRef.current += 1;
+    notificationClientIdRef.current = clientId;
+    setNotificationClientId(clientId);
+    setUnreadCount(0);
+    setUnreadCountError('');
+  }
+
+  async function loadUnreadCount(clientId = notificationClientIdRef.current) {
+    const requestId = ++notificationCountRequestRef.current;
+    if (!clientId) {
+      if (!notificationClientIdRef.current) setUnreadCount(0);
+      return { count: 0, error: null };
+    }
+
+    let result;
+    try {
+      result = await supabase
+        .from('notifications')
+        .select('id', { count: 'exact', head: true })
+        .eq('client_id', clientId)
+        .eq('is_read', false);
+    } catch (error) {
+      console.error('Failed to load unread notifications:', error);
+      if (requestId === notificationCountRequestRef.current && notificationClientIdRef.current === clientId) {
+        setUnreadCountError(error.message || 'Notification count could not be loaded.');
+      }
+      return { count: null, error };
+    }
+
+    const { count, error } = result;
+
+    if (error) {
+      console.error('Failed to load unread notifications:', error);
+      if (requestId === notificationCountRequestRef.current && notificationClientIdRef.current === clientId) {
+        setUnreadCountError(error.message);
+      }
+      return { count: null, error };
+    }
+
+    if (requestId === notificationCountRequestRef.current && notificationClientIdRef.current === clientId) {
+      setUnreadCount(count ?? 0);
+      setUnreadCountError('');
+    }
+    return { count: count ?? 0, error: null };
+  }
+
+  function refreshNotificationBadge() {
+    return loadUnreadCount(notificationClientIdRef.current);
+  }
+
+  useEffect(() => {
+    if (!notificationClientId || !supabase) return undefined;
+    const refresh = () => loadUnreadCount(notificationClientId);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    const intervalId = window.setInterval(refresh, 15000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [notificationClientId]);
+
   function renderPage() {
-    const props = { navigate, user };
+    const props = { navigate, user, onNotificationCreated: refreshNotificationBadge };
     if (page === 'Overview') return <Overview {...props} />;
     if (page === 'Clients') return <ClientsPage {...props} />;
     if (page === 'Leads & Sales') return <LeadsPage {...props} />;
@@ -75,17 +148,25 @@ export default function App() {
     if (page === 'AI Integrations') return <IntegrationsPage {...props} />;
     if (page === 'Analytics & Reports') return <AnalyticsPage {...props} />;
     if (page === 'Payments') return <PaymentsPage {...props} />;
+    if (page === 'Notifications') return <NotificationsPage
+      {...props}
+      clientId={notificationClientId}
+      onClientChange={selectNotificationClient}
+      unreadCount={unreadCount}
+      unreadCountError={unreadCountError}
+      loadUnreadCount={loadUnreadCount}
+    />;
     return <SettingsPage {...props} />;
   }
 
   return (
     <div className="shell">
-      {mobile && <div className="scrim" onClick={() => setMobile(false)} />}
-      <aside className={`sidebar ${mobile ? 'show' : ''}`}>
+      {mobile && <div className="scrim" aria-hidden="true" onClick={() => setMobile(false)} />}
+      <aside id="primary-navigation" className={`sidebar ${mobile ? 'show' : ''}`}>
         <div className="brand">
           <span className="brandicon"><Sparkles /></span>
           <div><b>AI BASED</b><small>SOLUTIONS</small></div>
-          <button className="closemobile" onClick={() => setMobile(false)}><X /></button>
+          <button className="closemobile" type="button" aria-label="Close navigation menu" onClick={() => setMobile(false)}><X /></button>
         </div>
         <div className="workspace"><span>AI</span><div><b>AI Based Solutions</b><small>Platform workspace</small></div><ChevronDown /></div>
         <nav>
@@ -108,9 +189,9 @@ export default function App() {
       </aside>
       <main>
         <header className="topbar">
-          <button className="hamb" onClick={() => setMobile(true)}>☰</button>
+          <button className="hamb" type="button" aria-label="Open navigation menu" aria-expanded={mobile} aria-controls="primary-navigation" onClick={() => setMobile(true)}>☰</button>
           <div className="crumb">Workspace <b>/</b> {page}</div>
-          <div className="topright"><Bell className="bell" /><div className="topavatar">{String(displayName || 'U').trim().slice(0, 1).toUpperCase()}</div></div>
+          <div className="topright"><button className="notification-bell" type="button" aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`} onClick={() => navigate('Notifications')}><Bell className="bell" />{unreadCount > 0 && <span className="notification-count">{unreadCount > 99 ? '99+' : unreadCount}</span>}</button><div className="topavatar">{String(displayName || 'U').trim().slice(0, 1).toUpperCase()}</div></div>
         </header>
         <div className="content">{renderPage()}</div>
       </main>
@@ -208,8 +289,8 @@ function UnifiedInbox({ user }) {
     <PageHeading title="Unified Inbox" desc="Review real conversations and reply through connected channels."/>
     <div className="toolbar"><select className="filter-select" value={clientId} onChange={e=>setClientId(e.target.value)}><option value="">All clients</option>{clients.map(c=><option value={c.id} key={c.id}>{c.business_name}</option>)}</select><div className="search"><Search/><input placeholder="Search conversations..." value={search} onChange={e=>setSearch(e.target.value)}/></div></div>
     {error&&<ErrorState error={error}/>}
-    <div className="inbox"><div className="inboxlist"><div className="tabs">{['All','Needs staff','resolved'].map(x=><button className={filter===x?'on':''} onClick={()=>setFilter(x)} key={x}>{x}</button>)}</div>{loading?<LoadingState/>:visible.length?visible.map(c=><button className={'conversation '+(selected?.id===c.id?'selected':'')} onClick={()=>loadConvMessages(c)} key={c.id}><span className="avatar">{String(c.contact_name||c.customer_name||'U').trim().slice(0, 1).toUpperCase()}</span><span className="grow"><b>{c.contact_name||c.customer_name||'Unknown contact'}</b><small>{c.channel||'Channel not set'} · {c.status||'Status not set'}</small></span></button>):<EmptyState title="No conversations" description={clientId?'No conversations belong to this client.':'No conversations are available.'}/>}</div>
-      <div className="chat">{selected?<><div className="chathead"><b>{selected.contact_name||selected.customer_name||'Unknown contact'}</b><Badge>{selected.status}</Badge></div><div className="chatbody">{messages.length?messages.map(m=><div className={'bubble '+(m.direction==='outbound'||m.sender_type==='staff'?'outgoing':'')} key={m.id}>{m.content||m.body||m.text||''}<small>{m.created_at?new Date(m.created_at).toLocaleString():''}</small></div>):<EmptyState title="No messages" description="This conversation has no message history."/>}</div><div className="reply"><input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==='Enter'&&send()} placeholder={selected.channel==='whatsapp'?'Write a WhatsApp reply...':'WhatsApp replies only in this integration'} disabled={selected.channel&&selected.channel.toLowerCase()!=='whatsapp'}/><button onClick={send} disabled={sending||!reply.trim()}><Send/></button></div><div className="chatactions"><button onClick={()=>action({assistance_type:'staff_assisted',status:'open',assigned_to:user?.id})}><Headphones/> Take over</button><button onClick={()=>action({status:'resolved'})}><CheckCircle2/> Resolve</button>{selected.status==='resolved'&&<button onClick={()=>action({status:'open',assistance_type:'ai_assisted'})}>Reopen</button>}</div></>:<div className="chatbody"><EmptyState title="Select a conversation" description="Choose a conversation to view its message history."/></div>}</div>
+    <div className={`inbox ${selected ? 'has-selection' : ''}`}><div className="inboxlist"><div className="tabs">{['All','Needs staff','resolved'].map(x=><button className={filter===x?'on':''} onClick={()=>setFilter(x)} key={x}>{x}</button>)}</div>{loading?<LoadingState/>:visible.length?visible.map(c=><button className={'conversation '+(selected?.id===c.id?'selected':'')} onClick={()=>loadConvMessages(c)} key={c.id}><span className="avatar">{String(c.contact_name||c.customer_name||'U').trim().slice(0, 1).toUpperCase()}</span><span className="grow"><b>{c.contact_name||c.customer_name||'Unknown contact'}</b><small>{c.channel||'Channel not set'} · {c.status||'Status not set'}</small></span></button>):<EmptyState title="No conversations" description={clientId?'No conversations belong to this client.':'No conversations are available.'}/>}</div>
+      <div className="chat">{selected?<><div className="chathead"><button className="mobile-back" type="button" onClick={()=>{setSelected(null);setMessages([]);setError('');}}>← Conversations</button><b>{selected.contact_name||selected.customer_name||'Unknown contact'}</b><Badge>{selected.status}</Badge></div><div className="chatbody">{messages.length?messages.map(m=><div className={'bubble '+(m.direction==='outbound'||m.sender_type==='staff'?'outgoing':'')} key={m.id}>{m.content||m.body||m.text||''}<small>{m.created_at?new Date(m.created_at).toLocaleString():''}</small></div>):<EmptyState title="No messages" description="This conversation has no message history."/>}</div><div className="reply"><input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==='Enter'&&send()} placeholder={selected.channel==='whatsapp'?'Write a WhatsApp reply...':'WhatsApp replies only in this integration'} disabled={selected.channel&&selected.channel.toLowerCase()!=='whatsapp'}/><button onClick={send} disabled={sending||!reply.trim()}><Send/></button></div><div className="chatactions"><button onClick={()=>action({assistance_type:'staff_assisted',status:'open',assigned_to:user?.id})}><Headphones/> Take over</button><button onClick={()=>action({status:'resolved'})}><CheckCircle2/> Resolve</button>{selected.status==='resolved'&&<button onClick={()=>action({status:'open',assistance_type:'ai_assisted'})}>Reopen</button>}</div></>:<div className="chatbody"><EmptyState title="Select a conversation" description="Choose a conversation to view its message history."/></div>}</div>
     </div>
   </>;
 }

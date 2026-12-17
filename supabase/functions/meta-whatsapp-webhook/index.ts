@@ -236,6 +236,29 @@ Deno.serve(async (req: Request) => {
             },
             insertMessage: (row: Record<string, unknown>) => supabaseAdmin.from("messages").insert(row),
             onInserted: async () => {
+              const saveNotification = async (row: Record<string, unknown>, eventLabel: string) => {
+                try {
+                  const { error: notificationError } = await supabaseAdmin
+                    .from("notifications")
+                    .insert(row);
+                  if (notificationError && notificationError.code !== "23505") {
+                    console.error(`Could not create WhatsApp ${eventLabel} notification:`, notificationError.message);
+                  }
+                } catch (notificationError) {
+                  console.error(`Could not create WhatsApp ${eventLabel} notification:`, notificationError);
+                }
+              };
+
+              await saveNotification({
+                client_id: connection.client_id,
+                title: "New WhatsApp message",
+                message: `New message from ${contactByWaId.get(sender) ?? sender}.`,
+                category: "staff",
+                target_path: "Unified Inbox",
+                entity_id: String(conversationId),
+                source_event_id: `whatsapp-message:${externalMessageId}`,
+              }, "message");
+
               const handover = async (reason: string, error?: unknown) => {
                 if (error) {
                   console.error("WhatsApp automatic reply needs staff assistance:", {
@@ -253,6 +276,16 @@ Deno.serve(async (req: Request) => {
                   })
                   .eq("id", conversationId);
                 if (handoverError) throw new Error(`Could not hand over WhatsApp conversation: ${handoverError.message}`);
+
+                await saveNotification({
+                  client_id: connection.client_id,
+                  title: "Staff assistance needed",
+                  message: `A WhatsApp conversation from ${contactByWaId.get(sender) ?? sender} needs staff assistance.`,
+                  category: "conversations",
+                  target_path: "Human Handover",
+                  entity_id: String(conversationId),
+                  source_event_id: `whatsapp-handover:${externalMessageId}`,
+                }, "handover");
               };
 
               try {
