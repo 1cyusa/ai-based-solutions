@@ -1,0 +1,148 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Platform Account Setup</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #f4f6f8;
+      font: 15px Arial, sans-serif;
+      color: #17212b;
+    }
+
+    .card {
+      width: min(92vw, 460px);
+      background: white;
+      border: 1px solid #e5e9ee;
+      border-radius: 18px;
+      padding: 30px;
+      box-shadow: 0 16px 50px #17212b12;
+    }
+
+    h1 { font-size: 22px; margin: 0 0 10px; }
+
+    p { color: #667085; line-height: 1.6; }
+
+    button {
+      width: 100%;
+      border: 0;
+      border-radius: 10px;
+      padding: 14px;
+      background: #176b55;
+      color: white;
+      font-weight: 650;
+      font-size: 15px;
+      cursor: pointer;
+    }
+
+    button:disabled { opacity: .6; cursor: wait; }
+
+    #result {
+      display: none;
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #f4f6f8;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .note { font-size: 12px; margin-top: 18px; }
+  </style>
+</head>
+
+<body>
+  <main class="card">
+    <h1>Platform account setup</h1>
+
+    <p>
+      This one-time action assigns platform-wide access to the account
+      currently signed in to AI Based Solutions.
+      Continue only if this is your own platform-owner account.
+    </p>
+
+    <button id="go">Activate platform owner access</button>
+
+    <div id="result" role="status"></div>
+
+    <p class="note">
+      This page does not ask for or display your password or session token.
+    </p>
+  </main>
+
+  <script>
+    const PROJECT = "xepvjahslpgbutmpudnb";
+
+    const API_KEY =
+      "sb_publishable_c79xFIf-xcske1EbnDwrnA_t5owiNSz";
+
+    const ENDPOINT =
+      "https://xepvjahslpgbutmpudnb.supabase.co/functions/v1/grant-platform-owner-once";
+
+    const button = document.getElementById("go");
+    const result = document.getElementById("result");
+
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      button.textContent = "Checking signed-in account...";
+      result.style.display = "block";
+      result.textContent = "";
+
+      try {
+        const raw = localStorage.getItem(
+          "sb-" + PROJECT + "-auth-token"
+        );
+
+        const session = raw ? JSON.parse(raw) : null;
+        const token = session?.access_token;
+
+        if (!token) {
+          throw new Error(
+            "No active login session found. Sign in to the dashboard in this browser, then reload this page."
+          );
+        }
+
+        button.textContent = "Applying access...";
+
+        const response = await fetch(ENDPOINT, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + token,
+            apikey: API_KEY,
+            "Content-Type": "application/json"
+          },
+          body: "{}"
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            data.error || data.message || "Request failed: " + response.status
+          );
+        }
+
+        result.textContent =
+          "Success! Platform owner access is active for " +
+          (data.profile?.full_name || "your account") +
+          ". Sign out of the dashboard and sign back in to refresh permissions.";
+
+        button.textContent = "Access activated";
+
+      } catch (error) {
+        result.textContent = error.message;
+        button.textContent = "Try again";
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
