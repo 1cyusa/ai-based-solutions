@@ -3,7 +3,7 @@ import {
   supabase,
   isSupabaseConfigured,
 } from './lib/supabase.js';
-import Login from './Login.jsx';
+import Login from './login.jsx';
 import UpdatePassword from './UpdatePassword.jsx';
 
 export default function AuthGate({ children }) {
