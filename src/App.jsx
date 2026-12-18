@@ -78,41 +78,51 @@ export default function App() {
 
   async function loadUnreadCount(clientId = notificationClientIdRef.current) {
     const requestId = ++notificationCountRequestRef.current;
-    if (!clientId) {
-      if (!notificationClientIdRef.current) setUnreadCount(0);
-      return { count: 0, error: null };
+
+    if (!supabase) {
+      const error = new Error('Supabase is not configured.');
+      setUnreadCount(0);
+      setUnreadCountError(error.message);
+      return { count: null, error };
     }
 
-    let result;
     try {
-      result = await supabase
+      let query = supabase
         .from('notifications')
         .select('id', { count: 'exact', head: true })
-        .eq('client_id', clientId)
         .eq('is_read', false);
+
+      // Without a selected client, RLS determines which notifications
+      // the authenticated user is allowed to count.
+      if (clientId) query = query.eq('client_id', clientId);
+
+      const { count, error } = await query;
+      if (error) throw error;
+
+      // Ignore stale responses if the selected client changed while loading.
+      if (
+        requestId === notificationCountRequestRef.current &&
+        notificationClientIdRef.current === clientId
+      ) {
+        setUnreadCount(count ?? 0);
+        setUnreadCountError('');
+      }
+
+      return { count: count ?? 0, error: null };
     } catch (error) {
       console.error('Failed to load unread notifications:', error);
-      if (requestId === notificationCountRequestRef.current && notificationClientIdRef.current === clientId) {
-        setUnreadCountError(error.message || 'Notification count could not be loaded.');
+
+      if (
+        requestId === notificationCountRequestRef.current &&
+        notificationClientIdRef.current === clientId
+      ) {
+        setUnreadCountError(
+          error.message || 'Notification count could not be loaded.'
+        );
       }
+
       return { count: null, error };
     }
-
-    const { count, error } = result;
-
-    if (error) {
-      console.error('Failed to load unread notifications:', error);
-      if (requestId === notificationCountRequestRef.current && notificationClientIdRef.current === clientId) {
-        setUnreadCountError(error.message);
-      }
-      return { count: null, error };
-    }
-
-    if (requestId === notificationCountRequestRef.current && notificationClientIdRef.current === clientId) {
-      setUnreadCount(count ?? 0);
-      setUnreadCountError('');
-    }
-    return { count: count ?? 0, error: null };
   }
 
   function refreshNotificationBadge() {
@@ -120,14 +130,21 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!notificationClientId || !supabase) return undefined;
+    if (!supabase) return undefined;
+
     const refresh = () => loadUnreadCount(notificationClientId);
     const refreshWhenVisible = () => {
       if (document.visibilityState === 'visible') refresh();
     };
+
+    // Load immediately on app entry, even before a client is selected.
+    refresh();
+
+    // Refresh periodically and when the user returns to the tab.
     const intervalId = window.setInterval(refresh, 15000);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refreshWhenVisible);
+
     return () => {
       window.clearInterval(intervalId);
       window.removeEventListener('focus', refresh);
@@ -219,7 +236,10 @@ function Overview({ navigate, user }) {
       if (user?.id) profile = (await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle()).data;
       const conv = convRes.data || [];
       setState({ loading: false, error: '', clients: clientsRes.data || [], conversations: conv, appointments: apptRes.data || [],
-        handovers: conv.filter(c => ['ai_assisted', 'staff_assisted', 'unassigned'].includes(c.assistance_type) && c.status !== 'resolved'), profile });
+        handovers: conv.filter(c =>
+          ['staff_assisted', 'unassigned'].includes(c.assistance_type) &&
+          !['resolved', 'closed'].includes(String(c.status || '').toLowerCase())
+        ), profile });
     } catch (error) { setState(s => ({ ...s, loading: false, error: error.message })); }
   }
   useEffect(() => { load(); }, []);
@@ -248,8 +268,8 @@ function Overview({ navigate, user }) {
       <Card><div className="cardhead"><div><h3>Recent clients</h3><p>Latest accounts</p></div><button className="link" onClick={() => navigate('Clients')}>View all <ArrowUpRight /></button></div>
         {state.clients.length ? state.clients.slice(0,5).map(c => <div className="clientrow" key={c.id}><span className="avatar">{String(c.business_name || 'U').trim().slice(0, 1).toUpperCase()}</span><div className="grow"><b>{c.business_name}</b><small>{c.business_type || 'Industry not set'} · {[c.city,c.country].filter(Boolean).join(', ')}</small></div><Badge>{c.status}</Badge></div>) : <EmptyState title="No clients" description="Add the first client account." action={<Button onClick={() => navigate('Clients')} icon={<Plus/>}>Add client</Button>} />}
       </Card>
-      <Card><div className="cardhead"><div><h3>Human handovers</h3><p>Conversations needing attention</p></div></div>
-        {state.handovers.length ? state.handovers.slice(0,5).map(c => <button className="attention" key={c.id} onClick={() => navigate('Human Handover')}><span><b>{c.contact_name || c.customer_name || 'Unknown contact'}</b><small>{c.channel || 'Channel not set'}</small></span><ArrowUpRight /></button>) : <EmptyState title="No outstanding handovers" description="There are no conversations waiting for staff." />}
+      <Card><div className="cardhead"><div><h3>Staff Responses Required</h3><p>Conversations waiting for a staff member</p></div></div>
+        {state.handovers.length ? state.handovers.slice(0,5).map(c => <button className="attention" key={c.id} onClick={() => navigate('Unified Inbox')}><span><b>{c.contact_name || c.customer_name || 'Unknown contact'}</b><small>{c.channel || 'Channel not set'}</small></span><ArrowUpRight /></button>) : <EmptyState title="No outstanding handovers" description="There are no conversations waiting for staff." />}
       </Card>
     </div>
   </>;
@@ -290,7 +310,24 @@ function UnifiedInbox({ user }) {
     <div className="toolbar"><select className="filter-select" value={clientId} onChange={e=>setClientId(e.target.value)}><option value="">All clients</option>{clients.map(c=><option value={c.id} key={c.id}>{c.business_name}</option>)}</select><div className="search"><Search/><input placeholder="Search conversations..." value={search} onChange={e=>setSearch(e.target.value)}/></div></div>
     {error&&<ErrorState error={error}/>}
     <div className={`inbox ${selected ? 'has-selection' : ''}`}><div className="inboxlist"><div className="tabs">{['All','Needs staff','resolved'].map(x=><button className={filter===x?'on':''} onClick={()=>setFilter(x)} key={x}>{x}</button>)}</div>{loading?<LoadingState/>:visible.length?visible.map(c=><button className={'conversation '+(selected?.id===c.id?'selected':'')} onClick={()=>loadConvMessages(c)} key={c.id}><span className="avatar">{String(c.contact_name||c.customer_name||'U').trim().slice(0, 1).toUpperCase()}</span><span className="grow"><b>{c.contact_name||c.customer_name||'Unknown contact'}</b><small>{c.channel||'Channel not set'} · {c.status||'Status not set'}</small></span></button>):<EmptyState title="No conversations" description={clientId?'No conversations belong to this client.':'No conversations are available.'}/>}</div>
-      <div className="chat">{selected?<><div className="chathead"><button className="mobile-back" type="button" onClick={()=>{setSelected(null);setMessages([]);setError('');}}>← Conversations</button><b>{selected.contact_name||selected.customer_name||'Unknown contact'}</b><Badge>{selected.status}</Badge></div><div className="chatbody">{messages.length?messages.map(m=><div className={'bubble '+(m.direction==='outbound'||m.sender_type==='staff'?'outgoing':'')} key={m.id}>{m.content||m.body||m.text||''}<small>{m.created_at?new Date(m.created_at).toLocaleString():''}</small></div>):<EmptyState title="No messages" description="This conversation has no message history."/>}</div><div className="reply"><input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==='Enter'&&send()} placeholder={selected.channel==='whatsapp'?'Write a WhatsApp reply...':'WhatsApp replies only in this integration'} disabled={selected.channel&&selected.channel.toLowerCase()!=='whatsapp'}/><button onClick={send} disabled={sending||!reply.trim()}><Send/></button></div><div className="chatactions"><button onClick={()=>action({assistance_type:'staff_assisted',status:'open',assigned_to:user?.id})}><Headphones/> Take over</button><button onClick={()=>action({status:'resolved'})}><CheckCircle2/> Resolve</button>{selected.status==='resolved'&&<button onClick={()=>action({status:'open',assistance_type:'ai_assisted'})}>Reopen</button>}</div></>:<div className="chatbody"><EmptyState title="Select a conversation" description="Choose a conversation to view its message history."/></div>}</div>
+      <div className="chat">{selected?<><div className="chathead"><button className="mobile-back" type="button" onClick={()=>{setSelected(null);setMessages([]);setError('');}}>← Conversations</button><b>{selected.contact_name||selected.customer_name||'Unknown contact'}</b><Badge>{selected.status}</Badge></div><div className="chatbody">{messages.length ? messages.map(m => {
+            const sender = String(m.sender_type || '').toLowerCase();
+            const isOutgoing =
+              m.direction === 'outbound' ||
+              ['staff', 'ai', 'assistant', 'bot'].includes(sender);
+
+            return (
+              <div className={`bubble ${isOutgoing ? 'outgoing' : ''}`} key={m.id}>
+                {m.content || m.body || m.text || ''}
+                <small>
+                  {['ai', 'assistant', 'bot'].includes(sender)
+                    ? 'AI assistant · '
+                    : sender === 'staff' ? 'Staff · ' : ''}
+                  {m.created_at ? new Date(m.created_at).toLocaleString() : ''}
+                </small>
+              </div>
+            );
+          }) : <EmptyState title="No messages" description="This conversation has no message history."/>}</div><div className="reply"><input value={reply} onChange={e=>setReply(e.target.value)} onKeyDown={e=>e.key==='Enter'&&send()} placeholder={selected.channel==='whatsapp'?'Write a WhatsApp reply...':'WhatsApp replies only in this integration'} disabled={selected.channel&&selected.channel.toLowerCase()!=='whatsapp'}/><button onClick={send} disabled={sending||!reply.trim()}><Send/></button></div><div className="chatactions"><button onClick={()=>action({assistance_type:'staff_assisted',status:'open',assigned_to:user?.id})}><Headphones/> Take over</button><button onClick={()=>action({status:'resolved'})}><CheckCircle2/> Resolve</button>{selected.status==='resolved'&&<button onClick={()=>action({status:'open',assistance_type:'ai_assisted'})}>Reopen</button>}</div></>:<div className="chatbody"><EmptyState title="Select a conversation" description="Choose a conversation to view its message history."/></div>}</div>
     </div>
   </>;
 }
